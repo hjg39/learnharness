@@ -219,7 +219,7 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.equal(provider.id, CUSTOM_PROVIDER.id);
 		const [m1, m2] = provider.getModels();
 		assert.equal(m1!.name, "m1");
-		assert.equal(m1!.api, "openai-completions");
+		assert.equal(m1!.api, "openai-responses"); // Harry's fork: the custom endpoint speaks the Responses API
 		assert.equal(m1!.provider, CUSTOM_PROVIDER.id);
 		assert.equal(m1!.baseUrl, "http://h/v1");
 		assert.equal(m1!.contextWindow, CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW);
@@ -378,7 +378,10 @@ describe("discoverModels", () => {
 		globalThis.fetch = async () => { fetched = true; throw new Error("CLOSED: unexpected inference fetch"); };
 		try {
 			for (const [rows, overrides, expected] of [
-				[[{ id: "gpt-6.1-sol", reasoning: true }], undefined, 1],
+				// The Responses wire floors max_output_tokens at 16 (pi-ai's
+				// OPENAI_RESPONSES_MIN_OUTPUT_TOKENS) — the completions wire
+				// had no floor, so the first case expects 1 there and 16 here.
+				[[{ id: "gpt-6.1-sol", reasoning: true }], undefined, 16],
 				[result.models, undefined, 128000],
 				[result.models, { "gpt-6.1-sol": { context: 32768, maxTokens: 4096 } }, 4096],
 			] as const) {
@@ -388,7 +391,8 @@ describe("discoverModels", () => {
 					reasoning: "high", onPayload: (value) => { payload = value; throw new Error("CLOSED: payload captured"); },
 				}).result();
 				assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
-				assert.equal((payload as { max_completion_tokens: number }).max_completion_tokens, expected);
+				assert.equal((payload as { max_completion_tokens?: number; max_output_tokens?: number }).max_completion_tokens
+					?? (payload as { max_output_tokens?: number }).max_output_tokens, expected);
 			}
 			assert.equal(fetched, false, "serialization stops before any provider request");
 		} finally { models.deleteProvider("custom"); }

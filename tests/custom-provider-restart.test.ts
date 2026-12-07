@@ -38,7 +38,7 @@ test("cold restart refuses the new auth/old URL gap and double-I/O failure, with
 });
 test("failed auth publication retains old matching setup; landed settings plus restored auth fails closed", () => {
 	const home = profile(); assert.equal(child(home, "mutate", "key", "auth-before-rename").data.status, 500);
-	const old = child(home, "inspect").data; assert.equal(old.enabled, true); assert.equal(old.requests[0].url, base + "/chat/completions"); assert.equal(old.requests[0].authorization, "Bearer fixture-old-key");
+	const old = child(home, "inspect").data; assert.equal(old.enabled, true); assert.equal(old.requests[0].url, base + "/responses"); assert.equal(old.requests[0].authorization, "Bearer fixture-old-key"); // Harry's fork: the custom endpoint speaks the Responses API
 	const other = profile(); assert.equal(child(other, "mutate", "key", "settings-landed").data.status, 500); closed(other);
 });
 test("clear/disconnect half commits stay closed across restart even with genuine env keys", () => {
@@ -55,7 +55,7 @@ test("successful keyless checks only binding; disconnect tombstone blocks latent
 });
 test("env reuse never reauthorizes a shadowed file key for another destination", () => {
 	const home = profile(); assert.equal(child(home, "mutate", "envMove", "none", "fixture-real-env").data.status, 200);
-	const live = child(home, "inspect", "key", "none", "fixture-real-env").data; assert.equal(live.enabled, true); assert.equal(live.requests[0].url, "http://second.invalid/v1/chat/completions"); assert.equal(live.requests[0].authorization, "Bearer fixture-real-env");
+	const live = child(home, "inspect", "key", "none", "fixture-real-env").data; assert.equal(live.enabled, true); assert.equal(live.requests[0].url, "http://second.invalid/v1/responses"); assert.equal(live.requests[0].authorization, "Bearer fixture-real-env"); // Harry's fork: the custom endpoint speaks the Responses API
 	closed(home);
 	const auth = JSON.parse(fs.readFileSync(path.join(home, "auth.json"), "utf8")); assert.equal(JSON.parse(auth[CUSTOM_AUTH_BINDING]).fileKeyBaseUrl, base); assert.equal(auth.CUSTOM_OPENAI_API_KEY, "fixture-old-key");
 	assert.equal(child(home, "mutate", "reuse").data.status, 200); assert.equal(child(home, "inspect").data.requests[0].authorization, "Bearer fixture-old-key");

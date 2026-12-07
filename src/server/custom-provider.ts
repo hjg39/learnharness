@@ -7,6 +7,7 @@
 
 import { createProvider, type Api, type Model, type Provider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { configureProviderSource, piModels } from "../agent/models.ts";
 import { readSettings } from "../store/settings.ts";
 import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
@@ -25,6 +26,18 @@ import {
 
 /** Placeholder bearer for keyless endpoints (the OpenAI client needs *a* key). */
 const KEYLESS_PLACEHOLDER = "not-needed";
+
+/** The wire the custom endpoint speaks (Harry's fork, 2026-12-07): the
+ *  Responses API. Splash (Hestia's engine) serves /v1/responses natively —
+ *  tool calls, reasoning items and streaming all verified — and it is the
+ *  same family of wire Hestia itself runs on (codex_responses). Endpoints
+ *  that only serve /chat/completions can be switched back by setting
+ *  CUSTOM_API to "openai-completions" (and the api map below to
+ *  openAICompletionsApi()). */
+const CUSTOM_API: Api = "openai-responses";
+const CUSTOM_API_STREAMS = (): ProviderStreamsHolder =>
+	({ "openai-responses": openAIResponsesApi(), "openai-completions": openAICompletionsApi() });
+type ProviderStreamsHolder = Partial<Record<Api, ReturnType<typeof openAIResponsesApi>>>;
 
 /** Narrow an unknown to a plain object (not null, not an array). */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -71,7 +84,12 @@ function toPiModel(
 	return {
 		id: model.id,
 		name: model.id,
-		api: "openai-completions",
+		// Harry's fork (2026-12-07): the custom endpoint speaks the Responses
+		// API — Hestia's Splash serves /v1/responses natively (with tool calls
+		// + reasoning), and it is the wire Hestia itself runs on
+		// (config.yaml api_mode: codex_responses). The completions path stays
+		// reachable for endpoints that only serve /chat/completions.
+		api: CUSTOM_API,
 		provider: CUSTOM_PROVIDER.id,
 		baseUrl,
 		// Pin wins; else detected from the endpoint's metadata (see
@@ -106,7 +124,7 @@ export function buildOpenAiCompatibleProvider(input: {
 			resolve: async () => ({ auth: { apiKey: input.apiKey ?? KEYLESS_PLACEHOLDER }, source: input.apiKey ? CUSTOM_PROVIDER.envVar : "keyless" }),
 		} },
 		models: input.models.map((m) => toPiModel(m, input.baseUrl, overrides)),
-		api: openAICompletionsApi(),
+		api: CUSTOM_API_STREAMS(),
 	});
 }
 

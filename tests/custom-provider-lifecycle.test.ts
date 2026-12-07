@@ -27,7 +27,18 @@ function configure(baseUrl = "http://first/v1", reasoning = false, maxTokens = 5
 	writeSettings({ version: 1, customProvider: authorizeFixture({ baseUrl, authMode, models: [{ id: "m", context: 16384, maxTokens, reasoning }] }, key) });
 }
 function answer() {
-	return new Response(`data: ${JSON.stringify({ id: "fake", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+	// The custom endpoint speaks the Responses API (Harry's fork) — the stub
+	// emits a Responses-shaped SSE stream: created → output_item.added (a
+	// message) → output_text.delta → output_item.done → completed (with usage).
+	const ev = (o: Record<string, unknown>) => `data: ${JSON.stringify(o)}\n\n`;
+	return new Response(
+		ev({ type: "response.created", response: { id: "resp_fake", status: "in_progress" } })
+		+ ev({ type: "response.output_item.added", output_index: 0, item: { id: "msg_fake", type: "message", role: "assistant", content: [] } })
+		+ ev({ type: "response.output_text.delta", output_index: 0, delta: "ok" })
+		+ ev({ type: "response.output_item.done", output_index: 0, item: { id: "msg_fake", type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] } })
+		+ ev({ type: "response.completed", response: { id: "resp_fake", status: "completed", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } })
+		+ "\n",
+		{ headers: { "content-type": "text/event-stream" } });
 }
 function capture(url: unknown, init?: RequestInit) {
 	requests.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) });
@@ -50,10 +61,10 @@ test("native requests revalidate endpoint/model/key/limits with no fallback and 
 	globalThis.fetch = async (url, init) => { capture(url, init); return answer(); };
 	assert.equal((await run(engine)).stopReason, "stop");
 	release(); assert.equal((await inFlight).stopReason, "stop");
-	assert.match(requests[0]!.url, /^http:\/\/first\/v1\/chat\/completions$/);
-	assert.equal(requests[0]!.auth, "Bearer first-key"); assert.equal(requests[0]!.body.max_completion_tokens, 512);
-	assert.match(requests[1]!.url, /^http:\/\/second\/v1\/chat\/completions$/);
-	assert.equal(requests[1]!.auth, "Bearer second-key"); assert.equal(requests[1]!.body.max_completion_tokens, 1024);
+	assert.match(requests[0]!.url, /^http:\/\/first\/v1\/responses$/);
+	assert.equal(requests[0]!.auth, "Bearer first-key"); assert.equal(requests[0]!.body.max_output_tokens, 512);
+	assert.match(requests[1]!.url, /^http:\/\/second\/v1\/responses$/);
+	assert.equal(requests[1]!.auth, "Bearer second-key"); assert.equal(requests[1]!.body.max_output_tokens, 1024);
 	writeSettings({ version: 1, customProvider: { ...readSettings()!.customProvider, models: [{ id: "other" }] } });
 	assert.ok(piModels().getProvider("custom"), "provider stays authorized while this model is removed");
 	assert.equal((await run(engine)).stopReason, "error");
@@ -70,13 +81,14 @@ test("original saved thinking preference recovers after capability expansion and
 	const engine = piEngineForSpec({ provider: "custom", id: "m", thinkingLevel: "high" });
 	assert.equal(engine.level, "off");
 	await run(engine); configure("http://first/v1", true); await run(engine); configure(); await run(engine);
-	assert.deepEqual(requests.map((r) => r.body.reasoning_effort), [undefined, "high", undefined]);
+	// The Responses wire nests effort under reasoning.effort (not a flat reasoning_effort).
+	assert.deepEqual(requests.map((r) => (r.body.reasoning as { effort?: string } | undefined)?.effort), [undefined, "high", undefined]);
 });
 test("unset preference reselects the existing default against current reasoning metadata", async () => {
 	const engine = piEngineForSpec({ provider: "custom", id: "m" });
 	configure("http://first/v1", true); await run(engine);
-	assert.equal(requests[0]!.body.reasoning_effort, "medium");
-	configure(); await run(engine); assert.equal(requests[1]!.body.reasoning_effort, undefined);
+	assert.equal((requests[0]!.body.reasoning as { effort?: string } | undefined)?.effort, "medium");
+	configure(); await run(engine); assert.equal((requests[1]!.body.reasoning as { effort?: string } | undefined)?.effort, undefined);
 });
 test("catalog capabilities remain reported and prices unknown despite runtime image permission", () => {
 	const engine = piEngineForSpec({ provider: "custom", id: "m" });
@@ -96,8 +108,11 @@ test("actual native encoder preserves USER and tool-result images under missing 
 	];
 	await run(engine, messages); configure("http://second/v1"); await run(engine, messages);
 	for (const request of requests) {
-		const body = JSON.stringify(request.body.messages);
-		assert.equal((body.match(/"type":"image_url"/g) ?? []).length, 2);
+		// The Responses wire carries the conversation as `input` items, not `messages`;
+		// its images are { type: "input_image", image_url: "data:…" } (the completions
+		// wire used { type: "image_url", image_url }). Count the image_url field either way.
+		const body = JSON.stringify(request.body.input ?? request.body.messages);
+		assert.equal((body.match(/"image_url":"data:image\/png;base64/g) ?? []).length, 2);
 		assert.equal((body.match(/data:image\/png;base64/g) ?? []).length, 2);
 		assert.ok(!body.includes("image omitted"));
 	}

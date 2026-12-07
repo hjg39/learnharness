@@ -166,7 +166,7 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 			}
 			assert.equal(requests.length, 2);
 			for (const request of requests) {
-				assert.equal(request.url, "https://opencode.ai/inference/go/openai/v1/chat/completions");
+				assert.equal(request.url, "https://opencode.ai/inference/go/openai/v1/responses"); // Harry's fork: the custom endpoint speaks the Responses API
 				assert.equal(request.headers.get("x-opencode-session"), "chat_custom_side");
 				assert.equal(request.headers.get("x-opencode-client"), metadata.name);
 				assert.equal(request.headers.get("authorization"), "Bearer not-needed");
@@ -189,7 +189,7 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 
 	for (const [provider, id, endpoint] of [
 		...openCodeGoRoutes.map(([id, endpoint]) => ["opencode-go", id, endpoint] as const),
-		["custom", "deepseek-v4.1-flash", "/inference/go/openai/v1/chat/completions"],
+		["custom", "deepseek-v4.1-flash", "/inference/go/openai/v1/responses"], // Harry's fork: the custom endpoint speaks the Responses API
 	] as const) {
 		it(`one-shot ${provider}/${id} calls carry private routing ids with caching off`, async () => closed(async () => {
 			const directory = mkdtempSync(path.join(tmpdir(), "lh-plugin-oneshot-session-"));
